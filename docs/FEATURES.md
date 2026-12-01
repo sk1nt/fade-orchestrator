@@ -21,7 +21,7 @@ changes nothing.
 The gap, quoted from the `orchestrate` command's verb list (the `registerCommand` description in
 `src/index.ts`):
 
-```
+```text
 /orchestrate [--rounds N] [--demo-redact] <goal> | status | overlay | runs | skip [Tn] | verify | reset | lanes reset | pause [note] | code | halt | stop [--clear]
 ```
 
@@ -55,16 +55,16 @@ budget's spend is auditable.
 doc comments elided:
 
 ```ts
-	results: {
-		cmd: string;
-		expected: string;
-		ok: boolean;
-		invalid?: boolean;
-		want?: "exit0" | "nonzero" | "quiet";
-		as_expected?: boolean;
-		budget?: boolean;
-		tail: string;
-	}[];
+    results: {
+        cmd: string;
+        expected: string;
+        ok: boolean;
+        invalid?: boolean;
+        want?: "exit0" | "nonzero" | "quiet";
+        as_expected?: boolean;
+        budget?: boolean;
+        tail: string;
+    }[];
 ```
 
 The gate knows the clock — `runGate` in `src/core.ts` opens `const deadline = Date.now() +
@@ -94,7 +94,7 @@ screen does with them is the last six swaps, one row each (`swapRows` in `src/sc
 
 ```ts
 export function swapRows(swaps: SwapRow[]): MetricRow[] {
-	return swaps.slice(0, SCREEN_SWAPS).map((s) => {
+    return swaps.slice(0, SCREEN_SWAPS).map((s) => {
 ```
 
 so the screen answers "what were the last swaps" and never the question an operator actually asks
@@ -116,14 +116,14 @@ The handover is prose over state alone (`handoverText` in `src/core.ts`):
 
 ```ts
 export async function handoverText(run: RunState): Promise<string> {
-	const h = await handover(run);
-	return [
-		...h.stable,
-		"",
-		...h.volatile,
-		"",
-		`Continue from here: the resident lane is ${run.lane}. Report the next phase with fade_phase.`,
-	].join("\n");
+    const h = await handover(run);
+    return [
+        ...h.stable,
+        "",
+        ...h.volatile,
+        "",
+        `Continue from here: the resident lane is ${run.lane}. Report the next phase with fade_phase.`,
+    ].join("\n");
 }
 ```
 
@@ -147,17 +147,17 @@ The feature: the turn ledger attributes tokens to the task that spent them.
 
 ```ts
 export interface TurnRecord {
-	ts: string;
-	run_id: string;
-	turn: number;
-	round: number;
-	phase?: string;
-	pp: number;
-	tg: number;
-	ttft?: number;
-	kv_hit_pct?: number;
-	swap_ms: number;
-	round_outcome: string;
+    ts: string;
+    run_id: string;
+    turn: number;
+    round: number;
+    phase?: string;
+    pp: number;
+    tg: number;
+    ttft?: number;
+    kv_hit_pct?: number;
+    swap_ms: number;
+    round_outcome: string;
 }
 ```
 
@@ -182,10 +182,10 @@ Their acceptance commands are the plan's own.
 `SwapRow` carries the payer (in `src/history.ts`):
 
 ```ts
-	/** The run that PAID this swap. A row written before the field existed has none, and
-	 *  `summarizeSwaps` never charges such a row to the run asking — the panel's `swaps this run`
-	 *  row names that gap instead of reading another run's cost as this run's. */
-	run_id?: string;
+    /** The run that PAID this swap. A row written before the field existed has none, and
+     *  `summarizeSwaps` never charges such a row to the run asking — the panel's `swaps this run`
+     *  row names that gap instead of reading another run's cost as this run's. */
+    run_id?: string;
 ```
 
 `summarizeSwaps(rows, runId)` filters on it, and the swap watcher stamps the payer at the write site
@@ -199,13 +199,13 @@ first (in `src/history.ts`), under a cap read at call time (`LEDGER_MAX_BYTES_DE
 `FADE_ORCHESTRATE_LEDGER_MAX_BYTES` moves it, `0` disables):
 
 ```ts
-		if (size > cap) {
-			try {
-				await rename(path, `${path}.1`);
-			} catch {
-				/* a rotation race loses to the winner: the append below still lands, in one file */
-			}
-		}
+        if (size > cap) {
+            try {
+                await rename(path, `${path}.1`);
+            } catch {
+                /* a rotation race loses to the winner: the append below still lands, in one file */
+            }
+        }
 ```
 
 One predecessor, and `readTurns` reads the current file only — the rotated tail is a postmortem
@@ -226,8 +226,8 @@ The screen said what the last swaps cost and never what THIS run paid. `swapSumm
 `src/screendata.ts`) is the row:
 
 ```ts
-	if (count > 0) return { label: "swaps this run", value: `${count} · ${total_elapsed_s.toFixed(1)}s paid`, tone: "ok" };
-	return { label: "swaps this run", value: swaps.length === 0 ? "0 · no swaps measured" : "0 · older runs only", tone: "dim" };
+    if (count > 0) return { label: "swaps this run", value: `${count} · ${total_elapsed_s.toFixed(1)}s paid`, tone: "ok" };
+    return { label: "swaps this run", value: swaps.length === 0 ? "0 · no swaps measured" : "0 · older runs only", tone: "dim" };
 ```
 
 and it rides as the first row of the LANE SWAPS block (the `swapBlock` in `src/panel.ts`), above the
@@ -244,10 +244,10 @@ from the provider plane exactly the way the claim-time probe resolves it (`resol
 in the file. The rule that keeps that honest:
 
 ```ts
-	if (isRouterEndpoint(spec.baseUrl)) {
-		const resident = deps.resident !== undefined ? deps.resident : await (deps.lanes ?? residentLane)();
-		if (resident !== spec.model) {
-			return finish({ ok: false, text: "", cls: "lane_not_resident", endpoint, model: spec.model, detail: … });
+    if (isRouterEndpoint(spec.baseUrl)) {
+        const resident = deps.resident !== undefined ? deps.resident : await (deps.lanes ?? residentLane)();
+        if (resident !== spec.model) {
+            return finish({ ok: false, text: "", cls: "lane_not_resident", endpoint, model: spec.model, detail: … });
 ```
 
 …because the router answers a request naming a model it does not hold by SWAPPING the lane, so the

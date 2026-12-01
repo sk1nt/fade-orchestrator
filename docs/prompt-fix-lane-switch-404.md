@@ -23,7 +23,7 @@ Host smokes (`test:rpc`, `test:pty`) only if you must, and only with
 
 ## The stop, measured live
 
-```
+```text
 Warning: frontier: task go-with-157-land-the-module-rename-farol-2 settled unreviewed
 
 lane on verification: hy4-flash — the verdict act lands at the turn boundary

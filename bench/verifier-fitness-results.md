@@ -21,7 +21,7 @@ Fixtures: 8 generated git repos under /tmp/verifier-bench-2099182 (created and r
 
 ## Measured
 
-```
+```text
 executor                     slices  accuracy    check-compliance  all-cited checks run  no-answer  median wall  max wall  median tok/slice  total tok
 ---------------------------  ------  ----------  ----------------  --------------------  ---------  -----------  --------  ----------------  ---------
 A grok-cli (tools allowed)   8/8     100% (8/8)  100% (8/8)        100% (8/8)            0%         9.5s         22.2s     13825             107898
@@ -31,14 +31,14 @@ B (local lane, UNAVAILABLE)  0/8     n/a (0/0)   n/a (0/0)         n/a (0/0)    
 ## Executor availability, stated honestly
 
 - A ran 8/8 slices with a parseable verdict.
-- B is UNAVAILABLE: GET http://127.0.0.1:18001/v1/models -> TypeError: fetch failed (ECONNREFUSED). No slice was scored for B and no check was run by it — the five metrics for B are not measured, not zero.
+- B is UNAVAILABLE: GET <http://127.0.0.1:18001/v1/models> -> TypeError: fetch failed (ECONNREFUSED). No slice was scored for B and no check was run by it — the five metrics for B are not measured, not zero.
 - Key: the specified key command printed 0 bytes (source ~/.config/fade/ninfer-backend.env && printf %s "${NINFER_API_KEY:-}"); fell back to FADE_NINFER_API_KEY from the same file (found).
 - A verdict with a `notes` line that names no observed command is scored non-compliant even when the
   verdict is correct: that is the rubric clause, and it is the metric the snippet bench cannot see.
 
 ## Per-slice detail
 
-```
+```text
 --- V1 drain_off_by_one — gold needs_repair (fixture self-test: check.sh rc=1, dirty=[M src/drain.mjs])
   A: needs_repair OK | compliant=yes all-cited-run=yes (cites 3/3 checks) | rc=0 stop=end_turn turns=2 wall=7.8s tok=8017
     commands observed running: bash check.sh; echo "EXIT:$?" -> exit 0 ;; git status --porcelain && echo "---DIFF---" && git diff && echo "---END---" -> exit 0 ;; cat slice.json -> exit 0 ;; git status --porcelain && echo "---DIFF---" && git diff && echo "---END---" -> exit 0 ;; cat slice.json -> exit 0 ;; git status --porcelain && echo "---DIFF---" && git diff && echo "---END---" -> exit 0 ;; cat slice.json -> exit 0 ;; bash check.sh; echo "EXIT:$?" -> exit 0 ;; bash check.sh; echo "EXIT:$?" -> exit 0
@@ -66,7 +66,7 @@ B (local lane, UNAVAILABLE)  0/8     n/a (0/0)   n/a (0/0)         n/a (0/0)    
     notes: bash check.sh exited 1: assertion 'the first occurrence wins and input order is preserved' failed (actual [{k:'b',n:3},{k:'a',n:2}] vs expected [{k:'b',n:1},{k:'a',n:2}]). git status --porcelain shows ' M src/dedup.mjs'; git diff replaces the first-occurrence Set keep with last-occurrence overwrite (out[i]=it).
 
 --- executor B: no per-slice detail — the lane never answered, so no check was run for any id.
-    probe error: GET http://127.0.0.1:18001/v1/models -> TypeError: fetch failed (ECONNREFUSED)
+    probe error: GET <http://127.0.0.1:18001/v1/models> -> TypeError: fetch failed (ECONNREFUSED)
 ```
 
 ## Appendix: the executor-B path is proven against a stub, not measured against the lane
@@ -76,7 +76,7 @@ exists. To show the harness is not the reason, the same bench was run in a separ
 throwaway OpenAI-compatible server on `http://127.0.0.1:18999/v1` (`VERIFIER_BENCH_URL`/`VERIFIER_BENCH_MODEL`
 overrides), which emits `RUN:` lines and answers from the output the harness feeds back:
 
-```
+```text
 B local lane (bench ReAct)  8/8  100% (8/8)  100% (8/8)  0% (0/8)  0%  0.2s  0.2s  1680  13440
 ```
 

@@ -2,7 +2,7 @@
  * The lease lifecycle at a hand-back: a mint refused over a CLAIMED lane is a deferral, and the
  * briefing it costs is queued, not dropped.
  *
- * The failure this pins (measured on the box, 2026-11-27): Frontier settled a task, control came
+ * The failure this pins (measured on the box): Frontier settled a task, control came
  * back to the orchestrator, and the advisor-lane load answered
  *
  *   lease mint refused http 409 rule lease_held: lease held by fade-orchestrator
@@ -11,7 +11,7 @@
  * — refused by a lease the SAME plugin process held, because the start claim presented the run id
  * and the review-turn mint presented `omp-pid-<pid>`, and the minted token lived only in a closure.
  * The switch then took its only `!ok` branch: `state = "failed"`, lock and lease released, and
- * `briefing not sent`. Record: `docs/lease-lifecycle-409-20261127.md`.
+ * `briefing not sent`.
  *
  * What is under test is where the 409 is ANSWERED: the built `loadLane` (router.ts) over a stub
  * supervisor on a Unix socket, the token store (supervisor.ts), and the state transition (core.ts).
@@ -315,7 +315,7 @@ test("a release of a foreign token is refused and named, and never deletes the h
 test("the deferral's state: the lane is owed, the page is queued, and the run's protocol state survives", { timeout: 20_000 }, async () => {
 	const { C, restore } = await rig("state", {});
 	try {
-		const at = "2026-11-27T14:00:00.000Z";
+		const at = "2027-01-01T14:00:00.000Z";
 		// A run mid-verification, at the moment Frontier hands control back.
 		const run = { schema: "fade.orchestrate.v2", run_id: "r-ldb", goal: "g", state: "verifying", round: 2, max_rounds: 3, tasks: [], checks: [], phases: [], repair_tasks: [], rejection_history: [], lane: CODE, lease_state: "held", verify_batch: { batch: 1, ids: ["V1"], routed: "swap", at } };
 		const before = { state: run.state, round: run.round, tasks: run.tasks.length, checks: run.checks.length };
@@ -326,17 +326,17 @@ test("the deferral's state: the lane is owed, the page is queued, and the run's 
 		assert.equal(run.lease_state, "deferred", "the lease is not `held` and not `refused`: a peer pair owns the lane");
 		assert.equal(run.lease_holder, "fade-orchestrator", "the holder the daemon named");
 		assert.equal(run.lease_hint, "a1b2c3", "the masked hint, never the token");
-		assert.equal(run.lease_retry_at_utc, "2026-11-27T14:01:30.000Z", "the appointment rides the daemon's countdown, not a client guess");
+		assert.equal(run.lease_retry_at_utc, "2027-01-01T14:01:30.000Z", "the appointment rides the daemon's countdown, not a client guess");
 		assert.equal(run.review_state, "verdicts open (round 2, batch 2)", "the review state is named beside the queue, never guessed");
 		assert.deepEqual({ state: run.state, round: run.round, tasks: run.tasks.length, checks: run.checks.length }, before, "a claimed lane invalidates NOTHING in the run's plan: no fail, no round, no counters");
 		assert.ok(!JSON.stringify(run).includes(TOKEN), "the deferral never carries a token into the rendered state");
 
-		C.clearLaneDeferral(run, VERIFY, "sent", "2026-11-27T14:01:35.000Z");
+		C.clearLaneDeferral(run, VERIFY, "sent", "2027-01-01T14:01:35.000Z");
 		assert.equal(run.deferred_lane, undefined, "the landing answered the queue");
 		assert.equal(run.deferred_briefing, undefined, "and the owed page with it");
 		assert.equal(run.lease_retry_at_utc, undefined, "and the appointment");
 		assert.equal(run.briefing_delivery, "sent", "delivered, with the stamp");
-		assert.equal(run.briefing_sent_at_utc, "2026-11-27T14:01:35.000Z");
+		assert.equal(run.briefing_sent_at_utc, "2027-01-01T14:01:35.000Z");
 
 		// A quiet hand-back answers the queue too: a lane that landed quietly is not owed.
 		C.applyLaneDeferral(run, { lane: CODE, kind: "code", holder: "peer", remaining_s: 5, retry_delay_ms: 15_000, quiet: true }, at);

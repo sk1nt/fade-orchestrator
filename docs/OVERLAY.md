@@ -9,7 +9,7 @@ in `src/ui.ts` (the line), `src/panel.ts` (the screen), `src/screendata.ts` (its
 One line, docked on the host's **top widget** (`setWidget(TOP_WIDGET_KEY, lines, { placement:
 "aboveEditor" })`), present only while a run is live:
 
-```
+```text
 󰚩 Orchestrator: code R1/6 · T2/5 · [Alt+F]
 ```
 
@@ -102,7 +102,7 @@ The login says **at most one line, and it is about the run**. A delivered chord 
 the row above the editor names the key every round, `/orchestrate status` answers the run, and this
 file carries the contract. With no run the login says nothing at all:
 
-```
+```text
 orchestrate: run 20261116T022111Z-hbdy is coding — /orchestrate handover sends the condensed state
 ```
 
@@ -110,7 +110,7 @@ Only a chord that cannot work adds a clause. With `FADE_ORCHESTRATE_KEY` pointed
 holds and cannot deliver (a control code is the host's alone), the same single line names the
 conflict, the fallback and the variable, so a colliding configuration is visible and not a dead key:
 
-```
+```text
 orchestrate: the host binds Ctrl+O (reserved): the screen opens on Alt+Shift+I
 (FADE_ORCHESTRATE_KEY picks a chord the probe reports FREE) · run … is coding …
 ```
@@ -204,7 +204,7 @@ for the churn route that answers a batch on a **non-router** model.
 agents panel. In an RPC/print host the **same lines** go to the top widget at 110 columns, so the
 headless rigs assert the delivered text.
 
-```
+```text
 ┌──────────────────────────────────────────────────────────────────────────────┐
 │ fade-orchestrator <run_id> · code · round 2/6 · tier hot · 14m02s · 12:14:02Z│
 │ goal: …                                                                      │
@@ -251,7 +251,7 @@ is the ledger's, and it holds repo-wide: **an absent reading is named, never ren
 | row | source | named state when absent |
 | --- | --- | --- |
 | `engine` | `/metrics` `engine.version` — the router publishes **no quantization**: measured, `engine.quant` carries the *lane name*, so the row prints the version alone and the quant rides in the resident row's abbreviated label | `?` |
-| `resident` | `/health?phase=display` `model` (the lane key; `loaded` is a **boolean** there) + the registry display name, abbreviated | `?` (and `pack (lane unnamed)` when a pack is resident with no name), and ` loading` while the swap runs |
+| `resident` | `/health?phase=display` `model` (the lane key; `loaded` is a **boolean** there) + the registry display name, abbreviated | `?` (and `pack (lane unnamed)` when a pack is resident with no name), and `loading` while the swap runs |
 | `router claim` | the claim file `<FADE_ORCHESTRATE_LOCK_DIR>/<router-slug>/orchestrator.lock`, read by `core.ts:readInstanceLock` on every refresh: who holds the router's lane-switching right now, and for how long (`started` in the file, through the screen's own clock) | `this run (pid N) · held 12h00m` when the run drawn on the screen owns it; `HELD BY pid N: run R in <repo> on <host> · held …` for a foreign owner — the same fields a refused start's notify names, because the screen is where the operator looks after that refusal, and the age is the "is this abandoned?" reading; `free — no run holds this router` when no claim file exists; `not measured` when the caller never read it (never a guessed `free`); an unparseable `started` prints no age |
 | `expert slots`, spill | `engine.expert_slots`, `engine.spill` | `? · spill ?/?` |
 | `decode now` | `live.tok_s`, `live.state`, queue | `idle` |
@@ -262,7 +262,7 @@ is the ledger's, and it holds repo-wide: **an absent reading is named, never ren
 | MoE drafter (`MoE drafter`) | the pack's own 64 KiB header (`BASALTMF` v2 section table, `moe.ts` `packDrafter`): `dspark/gguf` = DeepSeek's DSpark block drafter, `mtp/*` = Flash-Next's MTP drafter; plus the config's `spec` / `draft-experts`, an absent key named "engine default", never filled with a number | `deepseek DSpark 7.43 GiB pack · win ≤3 · 32/stage; flash-next MTP 0.77 GiB pack · spec engine-default · draft-experts default`; a pack with neither section reads `no drafter in pack`; an unreadable one `pack not read` — both named states |
 | MoE class (`MoE class <cls>`) | `classWarmth` over the `swap_history.json` rows stamped `task_class` (`taskmoe.ts`): the swaps that class paid, and how many landed on a lane whose saved placement was live AND written by the running engine | `no swap ran this class` (dim) when the ledger names none; `0/3 warm · profile not named` for a class that ran cold every time; the verifier pack's class can never read warm (no save path), and that is the named state, not a green zero |
 | `context` | the host's `getContextUsage()` | `no context meter` |
-| `gate` | the run's last pre-swap gate | `no gate run this round`; a red gate prints every failing command under `  red` |
+| `gate` | the run's last pre-swap gate | `no gate run this round`; a red gate prints every failing command under `red` |
 | turn rows | `metrics.jsonl`, one line per turn | `no turn telemetry (the router reported no pp/tg)` |
 | swap rows | `swap_history.json` | `(no swaps recorded yet)` + a `NOT MEASURED` entry |
 | `swaps this run` | `summarizeSwaps` over `swap_history.json` rows whose `run_id` is this run's | `0 · no swaps measured` when the ledger is empty; `0 · older runs only` when every row predates this run — a cost is never charged to a run that paid none, and never read off another run's rows |

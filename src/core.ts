@@ -675,7 +675,7 @@ export interface RunState {
 	 *  by `laneServeHold`, never 404'd), the page the switch owed is QUEUED in
 	 *  `deferred_briefing`, and the retry rides the holder's own `remaining_s`. The next
 	 *  successful switch to `deferred_lane` sends the queued page and clears the pair.
-	 *  Design and the measured refusal: docs/lease-lifecycle-409-20261127.md. */
+	 *  Design and the measured refusal are in this file's history (see the deferral machinery above). */
 	deferred_lane?: string;
 	deferred_briefing?: "verify" | "verifyBatch" | "code" | "repair" | "gate" | "plan";
 	deferred_since_utc?: string;

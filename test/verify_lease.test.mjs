@@ -1,7 +1,7 @@
 /**
  * A plain session takes no verification lease — the extension level.
  *
- * The armed-lane gate (2026-11-27): a plain session — no run adopted, no /orchestrate act —
+ * The armed-lane gate: a plain session — no run adopted, no /orchestrate act —
  * may not move the lane. No verdict act is recorded, no mint, no swap, no renew, no release,
  * and no byte reaches the daemon at any boundary. The lease is held across the turn for a
  * run-owning session (the /orchestrate path), never for a plain one; this suite pins the

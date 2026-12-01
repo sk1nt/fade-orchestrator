@@ -21,10 +21,9 @@ guides above for current setup and operation.
 
 - [Feature proposals](FEATURES.md)
 - [Quantization study](quant-choice.md)
-- [Live-cycle verification](live-cycle-2026-11-26.md)
-- [Loading overlay investigation](overlay-holding-page-2026-11-26.md)
+- [Live-cycle verification](live-cycle-verification.md)
+- [Loading overlay investigation](overlay-holding-page.md)
 - [Lane-switch repair brief](prompt-fix-lane-switch-404.md)
-- [Lease lifecycle at a hand-back: the 409 deferral](lease-lifecycle-409-20261127.md)
 - [Lane and overlay repair brief](prompt-fix-lanes-overlay-floor.md)
 
 See [contribution guidance](../CONTRIBUTING.md) for documentation placement and

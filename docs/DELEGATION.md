@@ -113,7 +113,7 @@ Churn is not retried, it is **routed**. The desk is marked in churn when
 Under churn a closed batch pays **zero** `POST /v1/load` and is routed to a **verification
 subagent**: the loop is handed, as a command, the exact call —
 
-```
+```text
 task { "agent": "fade-verifier", "model": "ninfer-local/coder-gpu1", "task": "…one page, every
 request by id…" } → read the verdicts → fade_verdicts { "batch": N, "verdicts": [ … ] }
 ```

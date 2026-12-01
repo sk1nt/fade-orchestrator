@@ -56,7 +56,7 @@ The suite in `test/core.test.mjs` pins a set of strings across these briefings: 
 shape. They are the contract the lanes are graded on — the tests assert them as substrings, so the
 page layout above is free to move and those words are not.
 
-The structural test asserts the layout side: a title line, `## ` headings a blank line apart, every
+The structural test asserts the layout side: a title line, `##` headings a blank line apart, every
 skeleton fenced, and tasks rendered as cards with sub-bullets. Prose wording is never re-pinned to
 make a formatting change pass.
 

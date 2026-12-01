@@ -10,3 +10,7 @@ demo/out/
 
 # dist/index.js is committed on purpose: it is the bundled single-file install form, and CI proves it
 # equals a fresh build of src/.
+
+# The live DS-window override for this repo. It is dropped in for a run and deleted when
+# no run is live; it is operational state, not source. Deliberately untracked.
+.omp/config.yml.ds-window

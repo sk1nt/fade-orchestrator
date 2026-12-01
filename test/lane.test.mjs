@@ -9,6 +9,7 @@
  * batch claimed against a dead lane is OWED for the whole run. So every failure below must answer
  * `ok: false`, and no test may accept a pass the stub did not actually serve.
  */
+import "./env.mjs?suite=lane";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { parseProviderBlocks, probeLane, probeVerifierLane, resolveLaneSpec, splitSpec, substituteEnv } from "../.test-build/lane.mjs";

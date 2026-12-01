@@ -2,7 +2,7 @@
 /**
  * The hold and the plain session, re-pinned to the armed-lane contract.
  *
- * The halt, measured live (2026-11-26): a verdict act landed the pack on
+ * The halt, measured live: a verdict act landed the pack on
  * `hy4-flash` — which is why the switch lands at the turn boundary and the
  * completion must hold until the lane serves the pin. On this box a supervisor
  * swap REPLACES the `:18014` process, so it carries exactly one id and a name
@@ -15,7 +15,7 @@
  *   a name the server does not carry is a 404;
  *   a failed load answers its batch with a 503 naming the model.
  *
- * The CURRENT contract this suite pins (2026-11-27, the armed-lane gate): a plain
+ * The CURRENT contract this suite pins (the armed-lane gate): a plain
  * session — no run adopted, nothing armed through an `/orchestrate` act — never
  * moves the lane. No verdict act is recorded, no pin, no swap, no tool policy, no
  * thinking change, no briefing. The hold machinery is unchanged and is what these

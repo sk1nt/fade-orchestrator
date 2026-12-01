@@ -10,6 +10,8 @@
   "scripts": {
     "build": "bash build.sh",
     "typecheck": "tsc -p tsconfig.json",
+    "lint": "npm run typecheck && npm run lint:md",
+    "lint:md": "markdownlint --config .markdownlint.json \"**/*.md\" --ignore node_modules",
     "test": "npm run test:build && node --test \"test/*.test.mjs\"",
     "test:build": "node test/build.mjs",
     "test:gate": "node test/gate_rig.mjs",
@@ -26,6 +28,7 @@
   "devDependencies": {
     "@types/node": "^22",
     "esbuild": "^0.24",
+    "markdownlint-cli": "^0.50.1",
     "typescript": "^5"
   },
   "repository": {
