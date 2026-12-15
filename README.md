@@ -98,6 +98,11 @@ and the verification desk.
   control OFF. `/orchestrate resume` resets the pause flag and queues ONE
   condensed handover (deferred until the session is idle); a repeat cancels the
   older attempt. The panel's Esc/q keys are unchanged.
+- **Dynamic GPU pool interop.** basalt's pool mode lets a GPU detach and
+  re-attach live while the router serves, and rolls a new pack onto the
+  remaining GPUs with zero downtime: measured `98/98` live requests `HTTP 200`
+  and `0` server restarts on `Qwen4-35B-A3B` NVFP4 across 2×RTX 5090
+  ([Dynamic GPU Pool](docs/DYNAMIC_GPU_POOL.md)).
 
 ## Tests
 
@@ -160,6 +165,7 @@ docs/OVERLAY.md   the surface: layout, metrics, keys, redaction, proof inventory
 - [Delegation](docs/DELEGATION.md) describes worker batches and verifier routing.
 - [Development](docs/DEVELOPMENT.md) covers builds, checks, and demo recording.
 - [Operations](docs/OPERATIONS.md) covers commands, persistence, recovery controls.
+- [Dynamic GPU Pool](docs/DYNAMIC_GPU_POOL.md) explains live per-GPU detach/attach and zero-downtime rolling updates.
 - [Documentation index](docs/README.md) includes design references and investigation records.
 - [Contributing](CONTRIBUTING.md) describes change and documentation conventions.
 

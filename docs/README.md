@@ -25,6 +25,7 @@ guides above for current setup and operation.
 - [Loading overlay investigation](overlay-holding-page.md)
 - [Lane-switch repair brief](prompt-fix-lane-switch-404.md)
 - [Lane and overlay repair brief](prompt-fix-lanes-overlay-floor.md)
+- [Dynamic GPU pool and rolling updates](DYNAMIC_GPU_POOL.md)
 
 See [contribution guidance](../CONTRIBUTING.md) for documentation placement and
 maintenance conventions.
