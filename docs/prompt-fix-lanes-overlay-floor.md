@@ -2,7 +2,7 @@
 
 You are working in `/home/rwest/projects/fade-orchestrator` (git `main`, live extension is the symlink `~/.omp/agent/extensions/fade_orchestrate.ts` → `src/index.ts`). OMP loads the TypeScript source; `dist/index.js` is the bundled form. Tests import `.test-build/` via `npm test` / `node test/build.mjs`.
 
-Do the work in this tree. Use the supervisor/router stubs and existing rigs. Do **not** steal the live `:18014` lease, do **not** `POST /v1/swap` against the live lane, do **not** kill the live `fade-orchestrator` holder (`20261126T063911Z-m5or` on `grade-forge`, pack `flash-next`). Prove swaps with `test/swap_stub.mjs` / `test/resident_gate.test.mjs` / `test/load_hostile.mjs`.
+Do the work in this tree. Use the supervisor/router stubs and existing rigs. Do **not** steal the live `:18014` lease, do **not** `POST /v1/swap` against the live lane, do **not** kill the live `fade-orchestrator` holder (`20261126T063911Z-m5or` on `gradeforge`, pack `flash-next`). Prove swaps with `test/swap_stub.mjs` / `test/resident_gate.test.mjs` / `test/load_hostile.mjs`.
 
 Two files already have a **partial** start (`git diff`): `src/panel.ts` (close encodings) and `src/router.ts` (floor branch removed from `serveVerdict`). Finish those, wire tests and docs, then fix the lane routing. Do not revert the floor removal.
 
@@ -14,7 +14,7 @@ Two files already have a **partial** start (`git diff`): `src/panel.ts` (close e
 
 Live `:18014` health: `model: flash-next`, `loaded: true`. Supervisor residency: `lane_state=RESIDENT`, `active_pack=flash-next`. Lease held by `fade-orchestrator` session `20261126T063911Z-m5or`.
 
-Live run `/home/rwest/projects/grade-forge/var/omp-orchestrate/state.json`:
+Live run `/home/rwest/projects/gradeforge/var/omp-orchestrate/state.json`:
 
 - `run_id=20261126T063911Z-m5or`, `state=coding`, `lane=flash-next`
 - phases: `planning_done` on **flash-next**, `coding_done` on **flash-next**
@@ -39,7 +39,7 @@ export FADE_ORCHESTRATE_THINK_LANE="flash-next"
 
 `.bashrc` later sets `FADE_ORCHESTRATE_THINK_LANE=deepseek`, but every **live OMP process** was launched with the keys file: pid `2705644` `omp`, worker daemons, this box’s grok children all have `FADE_ORCHESTRATE_THINK_LANE=flash-next`. `test/env.mjs` already documents this: *“this box runs FADE_ORCHESTRATE_THINK_LANE=flash-next for single-lane mode”*. README line 210 names the exact failure: a session launched with think=`flash-next` re-loads that entry at every `fade_phase` boundary.
 
-`/orchestrate <goal>` in `src/index.ts` then `loadLane(THINK_LANE)` + `setModel(PROVIDER/THINK_LANE)`. When THINK_LANE === CODE_LANE === flash-next, residency short-circuits, **no swap**, planning runs on flash-next. That is the grade-forge run.
+`/orchestrate <goal>` in `src/index.ts` then `loadLane(THINK_LANE)` + `setModel(PROVIDER/THINK_LANE)`. When THINK_LANE === CODE_LANE === flash-next, residency short-circuits, **no swap**, planning runs on flash-next. That is the gradeforge run.
 
 `hy4-flash` is never a plugin lane. Pack maps exist in `src/supervisor.ts` (`hy4` → `hy4-flash`). The plugin only has THINK_LANE and CODE_LANE. Verification uses THINK_LANE. OMP `advisor` is hy4-flash and is never `setModel`/`loadLane`’d.
 
