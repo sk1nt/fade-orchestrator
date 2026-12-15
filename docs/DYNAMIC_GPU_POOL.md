@@ -23,6 +23,30 @@ The pool lives in basalt's serving router, not in this extension:
 stable logical model name. The pool moves underneath it: no server restarts and
 no dropped sessions.
 
+## Using /orchestrate pool and the live demo
+
+The `/orchestrate pool` subcommands talk directly to Basalt's HTTP router
+through `src/pool.ts` and do not require `fade-supervisor`:
+
+- `/orchestrate pool status` — per-GPU census: state, generation, slots, in-flight, and pack.
+- `/orchestrate pool detach <gpu> [--sleep] [--force]` — pull one GPU out of the serving pool.
+- `/orchestrate pool attach <gpu> [pack] [--stage]` — return a GPU, optionally staging a pack without promoting it.
+- `/orchestrate pool promote <gpu> [--no-roll]` — activate a staged pack; the rest of the pool rolls unless `--no-roll` is set.
+- `/orchestrate pool roll <pack> [canary-gpu]` — run the whole rolling swap in one command.
+
+`roll` drives `rollingSwap`: inspect, detach the canary, stage the new pack on
+it, then promote with a roll. If staging fails on the canary GPU, `rollingSwap`
+automatically rolls the canary back to the previous pack before reporting the
+failure, so the pool is never left half-swapped.
+
+### Dual-window live demo
+
+`npm run demo:pool -- --live ...` drives a real router. It saturates all 8
+concurrent decode slots — including active streaming `tool_calls` — continuously
+throughout detach → stage → promote & roll, while you watch live decode tok/s and
+the MoE honeycomb graphic in Basalt's web dashboard (`http://127.0.0.1:18014`),
+showing `0` dropped tool calls.
+
 ## Measured verification: 2×RTX 5090, Qwen4-35B-A3B NVFP4
 
 ### Detach and re-attach smoke

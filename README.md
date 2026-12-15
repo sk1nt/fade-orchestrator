@@ -56,7 +56,8 @@ In OMP, start a run and inspect its progress.
 Open the detail panel with **Alt+F**. Use `/orchestrate pause` to pause a run,
 `/orchestrate resume` to arm its lane control and continue it, `/orchestrate handover`
 to request a condensed digest, and `/orchestrate stop` to end it. `/lanes` displays
-the router census.
+the router census. Move a pack across the GPUs with `/orchestrate pool roll <pack>
+[canary-gpu]`, or watch the zero-downtime swap live with `npm run demo:pool`.
 
 The workflow runs acceptance checks before switching from coding to verification.
 A failed gate keeps the coding lane available for repairs. Lane changes occur at
@@ -102,7 +103,11 @@ and the verification desk.
   re-attach live while the router serves, and rolls a new pack onto the
   remaining GPUs with zero downtime: measured `98/98` live requests `HTTP 200`
   and `0` server restarts on `Qwen4-35B-A3B` NVFP4 across 2×RTX 5090
-  ([Dynamic GPU Pool](docs/DYNAMIC_GPU_POOL.md)).
+  ([Dynamic GPU Pool](docs/DYNAMIC_GPU_POOL.md)). `/orchestrate pool roll <pack>
+  [canary-gpu]` runs the whole swap — detach, stage, promote, roll — with automatic
+  rollback if staging fails on the canary; `npm run demo:pool -- --live` saturates
+  the decode slots through the swap while the router dashboard shows live tok/s and
+  `0` dropped tool calls.
 
 ## Tests
 

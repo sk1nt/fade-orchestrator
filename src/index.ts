@@ -32,6 +32,7 @@ import type { ExtensionAPI, ExtensionContext } from "@mariozechner/pi-coding-age
 import { Type } from "typebox";
 import { gateLaneIdle, supervisorResident, IdleGateResult, CODE_LANE, ENV_NOTICES, FLIP_WINDOW_MS, LANE_POLL_MS, PROVIDER, ROUTER, START_PROOF_WAIT_MS, THINK_LANE, VERIFY_LANE, flipBreaker, flipGuarded, flipState, isServedLane, isThinkingLane, listLanes, loadLane, msg, observeSwaps, resetFlipLedger, routerBusy, type LaneLoad, type RouterBusy, residentLane, switchPlan, moveLane, servedIdentity, verifyTrigger } from "./router.ts";
 import { acquireLease, leaseLine, getResidency, packToModelId, releaseLease, releaseOwnedLease, renewLease, RULE_LEASE_NOT_HOLDER, RULE_LEASE_STALE_TOKEN, shouldRenew, writeStoredLease } from "./supervisor.ts";
+import { attachGpu, detachGpu, formatPoolLines, getPool, promoteGpu, resolvePoolApiKey, rollingSwap } from "./pool.ts";
 import { THINK_MODEL, askLabel, askLane } from "./thinklane.ts";
 import { frontierIsActive, frontierPhase, frontierPhaseFromHistory, queueHandover, readFrontierPhase } from "./recovery.ts";
 /** The churn ledger's clear, on the extension's own module surface. Production reaches it through the
@@ -2367,6 +2368,95 @@ export default function fadeOrchestrate(pi: ExtensionAPI): void {
 				void requestLane(wanted, ctx);
 				return;
 			}
+
+			// `/orchestrate pool` — the GPU pool surface: the census, and the detach/attach/
+			// promote/roll acts that move a pack across the pool. Independent of the lane
+			// supervisor: this speaks the engine's own `/v1/pool*` HTTP API.
+			if (first === "pool") {
+				const parts = raw.split(/\s+/).slice(1);
+				const verb = parts[0] ?? "status";
+				const usage = "orchestrate: usage /orchestrate pool [status | detach <gpu> [--sleep] [--force] | attach <gpu> [pack] [--stage] | promote <gpu> [--no-roll] | roll <pack> [canary-gpu]]";
+				const gpuArg = (n: number): number | undefined => {
+					const v = Number(parts[n]);
+					return Number.isInteger(v) && v >= 0 ? v : undefined;
+				};
+				try {
+					if (verb === "status") {
+						const snap = await getPool();
+						for (const line of formatPoolLines(snap)) ctx.ui.notify(`orchestrate pool: ${line}`, "info");
+						return;
+					}
+					if (verb === "detach") {
+						const gpu = gpuArg(1);
+						if (gpu === undefined) {
+							ctx.ui.notify(usage, "warning");
+							return;
+						}
+						const flags = parts.slice(2);
+						const res = await detachGpu(gpu, { sleep: flags.includes("--sleep"), force: flags.includes("--force") });
+						ctx.ui.notify(`orchestrate pool: GPU ${gpu} ${res.status}${res.elapsed_s !== undefined ? ` in ${res.elapsed_s.toFixed(1)}s` : ""}`, "info");
+						return;
+					}
+					if (verb === "attach") {
+						const gpu = gpuArg(1);
+						if (gpu === undefined) {
+							ctx.ui.notify(usage, "warning");
+							return;
+						}
+						const rest = parts.slice(2);
+						const stage = rest.includes("--stage");
+						const pack = rest.find((p) => !p.startsWith("--"));
+						const res = await attachGpu(gpu, { ...(pack ? { pack } : {}), stage });
+						ctx.ui.notify(`orchestrate pool: GPU ${gpu} ${res.status}${pack ? ` (${pack})` : ""}${res.elapsed_s !== undefined ? ` in ${res.elapsed_s.toFixed(1)}s` : ""}`, "info");
+						return;
+					}
+					if (verb === "promote") {
+						const gpu = gpuArg(1);
+						if (gpu === undefined) {
+							ctx.ui.notify(usage, "warning");
+							return;
+						}
+						const noRoll = parts.includes("--no-roll");
+						const res = await promoteGpu(gpu, { roll: !noRoll });
+						const rolled = res.rolled ? ` · rolled ${res.rolled.length}` : "";
+						const failed = res.failed && Object.keys(res.failed).length > 0 ? ` · failed ${Object.keys(res.failed).join(",")}` : "";
+						ctx.ui.notify(`orchestrate pool: GPU ${gpu} ${res.status}${res.generation !== undefined ? ` gen ${res.generation}` : ""}${rolled}${failed}${res.elapsed_s !== undefined ? ` in ${res.elapsed_s.toFixed(1)}s` : ""}`, "info");
+						return;
+					}
+					if (verb === "roll") {
+						const pack = parts[1];
+						if (!pack || pack.startsWith("--")) {
+							ctx.ui.notify(usage, "warning");
+							return;
+						}
+						const canaryGpu = parts[2] !== undefined ? gpuArg(2) : undefined;
+						if (parts[2] !== undefined && canaryGpu === undefined) {
+							ctx.ui.notify(usage, "warning");
+							return;
+						}
+						ctx.ui.setWorkingMessage(`fade_orchestrate: rolling ${pack} across the pool…`);
+						try {
+							const res = await rollingSwap(pack, {
+								...(canaryGpu !== undefined ? { canaryGpu } : {}),
+								onPhase: (ph, detail) => ctx.ui.setWorkingMessage(`fade_orchestrate: ${ph}: ${detail}`),
+							});
+							const failed = Object.keys(res.failed).length > 0 ? ` · failed ${Object.entries(res.failed).map(([g, m]) => `GPU ${g}: ${m}`).join("; ")}` : "";
+							ctx.ui.notify(
+								`orchestrate pool: roll ${res.ok ? "ok" : "FAILED"} · gen ${res.fromGeneration} -> ${res.toGeneration} · rolled ${res.rolled.length}${failed} · ${res.elapsedS.toFixed(1)}s${res.rolledBack ? " · rolled back" : ""}${res.error ? ` · ${res.error}` : ""}`,
+								res.ok ? "info" : "error",
+							);
+						} finally {
+							ctx.ui.setWorkingMessage();
+						}
+						return;
+					}
+					ctx.ui.notify(usage, "warning");
+					return;
+				} catch (e) {
+					ctx.ui.notify(`orchestrate pool: ${e instanceof Error ? e.message : String(e)}`, "error");
+					return;
+				}
+			}
 			if (first === "skip" || first === "verify" || first === "reset" || first === "pause" || first === "halt" || first === "code") {
 				if (!run) {
 					ctx.ui.notify("orchestrate: no run active", "info");
@@ -2562,7 +2652,7 @@ export default function fadeOrchestrate(pi: ExtensionAPI): void {
 			pi.sendUserMessage(await briefings.plan(run));
 	};
 	pi.registerCommand("orchestrate", {
-		description: `One session, three basalt lanes: ${THINK_LANE} plans, ${VERIFY_LANE} verifies, ${CODE_LANE} codes. /orchestrate [--rounds N] [--demo-redact] <goal> | status | overlay | runs | moe | desk | think [model] <prompt> | verifier [install] | skip [Tn] | verify | reset | lanes reset | pause [note] | code | halt | stop [--clear]`,
+		description: `One session, three basalt lanes: ${THINK_LANE} plans, ${VERIFY_LANE} verifies, ${CODE_LANE} codes. /orchestrate [--rounds N] [--demo-redact] <goal> | status | overlay | runs | moe | desk | pool [status|detach|attach|promote|roll] | think [model] <prompt> | verifier [install] | skip [Tn] | verify | reset | lanes reset | pause [note] | code | halt | stop [--clear]`,
 		handler: orchestrateCommand,
 	});
 	pi.registerCommand("plan", {

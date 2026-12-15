@@ -953,8 +953,209 @@ import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { existsSync, mkdirSync as mkdirSync3, readFileSync as readFileSync5, unlinkSync as unlinkSync2, writeFileSync as writeFileSync3 } from "node:fs";
 import { basename as basename2, dirname as dirname2, join as join10 } from "node:path";
-import { readFile as readFile3, stat as stat3 } from "node:fs/promises";
+import { readFile as readFile4, stat as stat3 } from "node:fs/promises";
 import { Type } from "typebox";
+
+// src/pool.ts
+import { readFile } from "node:fs/promises";
+var PoolHttpError = class extends Error {
+  status;
+  body;
+  constructor(status, message, body) {
+    super(message);
+    this.name = "PoolHttpError";
+    this.status = status;
+    this.body = body;
+  }
+};
+var requestTimeoutMs = (opts = {}) => opts.timeoutMs ?? (Math.max(opts.timeoutS ?? 60, 60) + 15) * 1e3;
+async function resolvePoolApiKey(opts) {
+  if (opts?.apiKey) return opts.apiKey;
+  const envKey = process.env.FADE_ORCHESTRATE_API_KEY ?? process.env.BASALT_API_KEY;
+  if (envKey) return envKey;
+  const file = opts?.apiKeyFile ?? process.env.FADE_ORCHESTRATE_API_KEY_FILE ?? process.env.BASALT_API_KEY_FILE;
+  if (!file) return void 0;
+  try {
+    const text = await readFile(file, "utf8");
+    const line = text.split(/\r?\n/)[0]?.trim() ?? "";
+    return line || void 0;
+  } catch {
+    return void 0;
+  }
+}
+async function poolRequest(method, path, opts, body) {
+  const key2 = await resolvePoolApiKey(opts);
+  const headers = { "content-type": "application/json" };
+  if (key2) headers.authorization = `Bearer ${key2}`;
+  const res = await fetch(`${opts?.baseUrl ?? process.env.FADE_ORCHESTRATE_ROUTER ?? ROUTER}${path}`, {
+    method,
+    headers,
+    body: body === void 0 ? void 0 : JSON.stringify(body),
+    signal: AbortSignal.timeout(requestTimeoutMs(opts))
+  });
+  const text = await res.text();
+  let parsed = void 0;
+  try {
+    parsed = text === "" ? void 0 : JSON.parse(text);
+  } catch {
+    parsed = void 0;
+  }
+  if (!res.ok) {
+    const err = parsed;
+    const message = err?.error && typeof err.error === "object" && err.error.message || err?.error && typeof err.error === "string" && err.error || (text.trim() || `http ${res.status}`);
+    throw new PoolHttpError(res.status, message, parsed);
+  }
+  return parsed;
+}
+async function getPool(opts) {
+  const qs = opts?.model ? `?model=${encodeURIComponent(opts.model)}` : "";
+  const raw = await poolRequest("GET", `/v1/pool${qs}`, opts ?? {});
+  if (!raw || typeof raw !== "object") return { pools: [] };
+  if (Array.isArray(raw.pools)) return raw;
+  if (raw && typeof raw.model === "string" && Array.isArray(raw.replicas)) {
+    return { pools: [raw] };
+  }
+  return { pools: [] };
+}
+async function detachGpu(gpu, opts) {
+  return poolRequest("POST", "/v1/pool/detach", opts ?? {}, {
+    gpu,
+    ...opts?.model ? { model: opts.model } : {},
+    ...opts?.sleep ? { sleep: true } : {},
+    ...opts?.wait ? { wait: true } : {},
+    ...opts?.force ? { force: true } : {},
+    ...opts?.timeoutS !== void 0 ? { timeout_s: opts.timeoutS } : {}
+  });
+}
+async function attachGpu(gpu, opts) {
+  return poolRequest("POST", "/v1/pool/attach", opts ?? {}, {
+    gpu,
+    ...opts?.model ? { model: opts.model } : {},
+    ...opts?.pack ? { pack: opts.pack } : {},
+    ...opts?.stage ? { stage: true } : {},
+    ...opts?.promote ? { promote: true } : {},
+    ...opts?.roll ? { roll: true } : {},
+    ...opts?.timeoutS !== void 0 ? { timeout_s: opts.timeoutS } : {}
+  });
+}
+async function promoteGpu(gpu, opts) {
+  return poolRequest("POST", "/v1/pool/promote", opts ?? {}, {
+    gpu,
+    ...opts?.model ? { model: opts.model } : {},
+    ...opts?.roll ? { roll: true } : {},
+    ...opts?.timeoutS !== void 0 ? { timeout_s: opts.timeoutS } : {}
+  });
+}
+function pickCanaryGpu(pool, preferredGpu) {
+  const active = pool.replicas.filter((r) => r.state === "active");
+  if (preferredGpu !== void 0) {
+    if (!pool.replicas.some((r) => r.gpu === preferredGpu)) {
+      throw new Error(`canary GPU ${preferredGpu} is not in the pool (replicas: ${pool.replicas.map((r) => r.gpu).join(", ") || "none"})`);
+    }
+    if (active.length < 2) {
+      throw new Error(`pool ${pool.model} has ${active.length} active replica(s); a rolling swap needs at least 2 so the canary is never the whole pool`);
+    }
+    return preferredGpu;
+  }
+  if (active.length < 2) {
+    throw new Error(`pool ${pool.model} has ${active.length} active replica(s); a rolling swap needs at least 2 so the canary is never the whole pool`);
+  }
+  return Math.max(...active.map((r) => r.gpu));
+}
+function packName(p) {
+  return p.split(/[/\\]/).pop() || p;
+}
+async function rollingSwap(pack, opts) {
+  const started = Date.now();
+  const phaseElapsedS = {};
+  const phase = (name, detail) => {
+    opts?.onPhase?.(name, detail);
+  };
+  const mark = (name) => {
+    phaseElapsedS[name] = Number(((Date.now() - started) / 1e3).toFixed(1));
+  };
+  phase("inspect", `reading the pool for ${packName(pack)}`);
+  const snap = await getPool(opts);
+  const entry = opts?.model ? snap.pools.find((p) => p.model === opts.model) : snap.pools[0];
+  if (!entry) {
+    throw new Error(opts?.model ? `pool ${opts.model} is not in the census` : "the pool census is empty; nothing to roll");
+  }
+  const canaryGpu = pickCanaryGpu(entry, opts?.canaryGpu);
+  const previousPack = entry.pack;
+  const fromGeneration = entry.generation;
+  mark("inspect");
+  phase("detach", `detaching GPU ${canaryGpu}`);
+  const detached = await detachGpu(canaryGpu, { ...opts, wait: true });
+  if (detached.status === "draining") {
+    const deadline = Date.now() + (Math.max(opts?.timeoutS ?? 60, 60) + 15) * 1e3;
+    while (Date.now() < deadline) {
+      const { promise, resolve: resolve3 } = Promise.withResolvers();
+      setTimeout(resolve3, 1e3);
+      await promise;
+      const again = await getPool(opts);
+      const rep = again.pools.find((p) => p.model === entry.model)?.replicas.find((r) => r.gpu === canaryGpu);
+      if (!rep || rep.state !== "active") break;
+    }
+  }
+  mark("detach");
+  phase("stage", `staging ${packName(pack)} on GPU ${canaryGpu}`);
+  try {
+    await attachGpu(canaryGpu, { ...opts, pack, stage: true });
+  } catch (e) {
+    phase("rollback", `staging failed (${e instanceof Error ? e.message : String(e)}); rolling GPU ${canaryGpu} back to ${packName(previousPack)}`);
+    let rolledBack = false;
+    try {
+      await attachGpu(canaryGpu, { ...opts, pack: previousPack, stage: false });
+      rolledBack = true;
+    } catch {
+      rolledBack = false;
+    }
+    mark("rollback");
+    return {
+      ok: false,
+      canaryGpu,
+      previousPack,
+      nextPack: pack,
+      fromGeneration,
+      toGeneration: fromGeneration,
+      rolled: [],
+      failed: {},
+      rolledBack,
+      elapsedS: Number(((Date.now() - started) / 1e3).toFixed(1)),
+      phaseElapsedS,
+      error: `stage failed: ${e instanceof Error ? e.message : String(e)}${rolledBack ? "" : "; rollback also failed"}`
+    };
+  }
+  mark("stage");
+  phase("promote", `promoting GPU ${canaryGpu} and rolling the pool onto ${packName(pack)}`);
+  const promoted = await promoteGpu(canaryGpu, { ...opts, roll: true });
+  mark("promote");
+  const toGeneration = promoted.generation ?? promoted.pool?.generation ?? fromGeneration;
+  return {
+    ok: true,
+    canaryGpu,
+    previousPack,
+    nextPack: pack,
+    fromGeneration,
+    toGeneration,
+    rolled: promoted.rolled ?? [],
+    failed: promoted.failed ?? {},
+    rolledBack: false,
+    elapsedS: Number(((Date.now() - started) / 1e3).toFixed(1)),
+    phaseElapsedS,
+    ...promoted.pool ? { pool: promoted.pool } : {}
+  };
+}
+function formatPoolLines(snapshot) {
+  const lines = [];
+  for (const pool of snapshot.pools) {
+    for (const r of pool.replicas) {
+      const packBasename = r.pack ? packName(r.pack) : "none";
+      lines.push(`GPU ${r.gpu} \xB7 ${r.state} \xB7 gen ${r.generation} \xB7 slots ${r.slots} \xB7 in_flight ${r.in_flight} \xB7 ${packBasename}`);
+    }
+  }
+  return lines;
+}
 
 // src/lane.ts
 import { execFile } from "node:child_process";
@@ -1516,7 +1717,7 @@ function askLabel(r) {
 }
 
 // src/recovery.ts
-import { readdir, readFile } from "node:fs/promises";
+import { readdir, readFile as readFile2 } from "node:fs/promises";
 import { homedir as homedir2 } from "node:os";
 import { basename, join as join3, resolve } from "node:path";
 async function readFrontierPhase(sessionId, root) {
@@ -1532,7 +1733,7 @@ async function readFrontierPhase(sessionId, root) {
   for (const entry of entries) {
     if (!entry.isDirectory()) continue;
     try {
-      const task = JSON.parse(await readFile(join3(directory, entry.name, "task.json"), "utf8"));
+      const task = JSON.parse(await readFile2(join3(directory, entry.name, "task.json"), "utf8"));
       if (typeof task?.taskId === "string" && typeof task.rounds === "number" && typeof task.phase === "string" && frontierIsActive(task.phase)) return task.phase;
     } catch {
     }
@@ -1607,7 +1808,7 @@ import { join as join5 } from "node:path";
 import { execFile as execFile2, execFileSync } from "node:child_process";
 import { promisify as promisify3 } from "node:util";
 import { closeSync, fsyncSync, mkdirSync as mkdirSync2, openSync, readFileSync as readFileSync3, renameSync as renameSync2, rmSync as rmSync2, unlinkSync, writeFileSync as writeFileSync2 } from "node:fs";
-import { mkdir, open, readFile as readFile2, rename, unlink } from "node:fs/promises";
+import { mkdir, open, readFile as readFile3, rename, unlink } from "node:fs/promises";
 import { homedir as homedir3, hostname } from "node:os";
 import { isAbsolute, join as join4 } from "node:path";
 var execFileAsync2 = promisify3(execFile2);
@@ -1956,7 +2157,7 @@ function parseJson(text) {
 }
 async function readJsonAsync(path) {
   try {
-    return parseJson(await readFile2(path, "utf8"));
+    return parseJson(await readFile3(path, "utf8"));
   } catch {
     return void 0;
   }
@@ -4408,7 +4609,7 @@ function fadeOrchestrate(pi) {
       const s = await stat3(path);
       const key2 = `${s.mtimeMs}:${s.ctimeMs}:${s.size}`;
       if (liveCache && liveCache.key === key2) return liveCache.state;
-      const state = parseJson(await readFile3(path, "utf8"));
+      const state = parseJson(await readFile4(path, "utf8"));
       liveCache = { key: key2, state };
       return state;
     } catch {
@@ -4853,7 +5054,7 @@ function fadeOrchestrate(pi) {
     const here = dirname2(fileURLToPath(import.meta.url));
     for (const p of [join10(here, "..", "package.json"), join10(here, "package.json")]) {
       try {
-        const raw = JSON.parse(await readFile3(p, "utf8"));
+        const raw = JSON.parse(await readFile4(p, "utf8"));
         if (raw && typeof raw === "object" && "version" in raw && typeof raw.version === "string" && raw.version !== "") return raw.version;
       } catch {
       }
@@ -4864,7 +5065,7 @@ function fadeOrchestrate(pi) {
     const here = dirname2(fileURLToPath(import.meta.url));
     for (const p of [join10(here, "index.js"), join10(here, "..", "dist", "index.js")]) {
       try {
-        return createHash("sha256").update(await readFile3(p)).digest("hex");
+        return createHash("sha256").update(await readFile4(p)).digest("hex");
       } catch {
       }
     }
@@ -5586,6 +5787,91 @@ ${SCHEMA_HINT}` : text);
       void requestLane(wanted, ctx);
       return;
     }
+    if (first === "pool") {
+      const parts = raw.split(/\s+/).slice(1);
+      const verb = parts[0] ?? "status";
+      const usage = "orchestrate: usage /orchestrate pool [status | detach <gpu> [--sleep] [--force] | attach <gpu> [pack] [--stage] | promote <gpu> [--no-roll] | roll <pack> [canary-gpu]]";
+      const gpuArg = (n) => {
+        const v = Number(parts[n]);
+        return Number.isInteger(v) && v >= 0 ? v : void 0;
+      };
+      try {
+        if (verb === "status") {
+          const snap = await getPool();
+          for (const line of formatPoolLines(snap)) ctx.ui.notify(`orchestrate pool: ${line}`, "info");
+          return;
+        }
+        if (verb === "detach") {
+          const gpu = gpuArg(1);
+          if (gpu === void 0) {
+            ctx.ui.notify(usage, "warning");
+            return;
+          }
+          const flags = parts.slice(2);
+          const res = await detachGpu(gpu, { sleep: flags.includes("--sleep"), force: flags.includes("--force") });
+          ctx.ui.notify(`orchestrate pool: GPU ${gpu} ${res.status}${res.elapsed_s !== void 0 ? ` in ${res.elapsed_s.toFixed(1)}s` : ""}`, "info");
+          return;
+        }
+        if (verb === "attach") {
+          const gpu = gpuArg(1);
+          if (gpu === void 0) {
+            ctx.ui.notify(usage, "warning");
+            return;
+          }
+          const rest = parts.slice(2);
+          const stage = rest.includes("--stage");
+          const pack = rest.find((p) => !p.startsWith("--"));
+          const res = await attachGpu(gpu, { ...pack ? { pack } : {}, stage });
+          ctx.ui.notify(`orchestrate pool: GPU ${gpu} ${res.status}${pack ? ` (${pack})` : ""}${res.elapsed_s !== void 0 ? ` in ${res.elapsed_s.toFixed(1)}s` : ""}`, "info");
+          return;
+        }
+        if (verb === "promote") {
+          const gpu = gpuArg(1);
+          if (gpu === void 0) {
+            ctx.ui.notify(usage, "warning");
+            return;
+          }
+          const noRoll = parts.includes("--no-roll");
+          const res = await promoteGpu(gpu, { roll: !noRoll });
+          const rolled = res.rolled ? ` \xB7 rolled ${res.rolled.length}` : "";
+          const failed = res.failed && Object.keys(res.failed).length > 0 ? ` \xB7 failed ${Object.keys(res.failed).join(",")}` : "";
+          ctx.ui.notify(`orchestrate pool: GPU ${gpu} ${res.status}${res.generation !== void 0 ? ` gen ${res.generation}` : ""}${rolled}${failed}${res.elapsed_s !== void 0 ? ` in ${res.elapsed_s.toFixed(1)}s` : ""}`, "info");
+          return;
+        }
+        if (verb === "roll") {
+          const pack = parts[1];
+          if (!pack || pack.startsWith("--")) {
+            ctx.ui.notify(usage, "warning");
+            return;
+          }
+          const canaryGpu = parts[2] !== void 0 ? gpuArg(2) : void 0;
+          if (parts[2] !== void 0 && canaryGpu === void 0) {
+            ctx.ui.notify(usage, "warning");
+            return;
+          }
+          ctx.ui.setWorkingMessage(`fade_orchestrate: rolling ${pack} across the pool\u2026`);
+          try {
+            const res = await rollingSwap(pack, {
+              ...canaryGpu !== void 0 ? { canaryGpu } : {},
+              onPhase: (ph, detail) => ctx.ui.setWorkingMessage(`fade_orchestrate: ${ph}: ${detail}`)
+            });
+            const failed = Object.keys(res.failed).length > 0 ? ` \xB7 failed ${Object.entries(res.failed).map(([g, m]) => `GPU ${g}: ${m}`).join("; ")}` : "";
+            ctx.ui.notify(
+              `orchestrate pool: roll ${res.ok ? "ok" : "FAILED"} \xB7 gen ${res.fromGeneration} -> ${res.toGeneration} \xB7 rolled ${res.rolled.length}${failed} \xB7 ${res.elapsedS.toFixed(1)}s${res.rolledBack ? " \xB7 rolled back" : ""}${res.error ? ` \xB7 ${res.error}` : ""}`,
+              res.ok ? "info" : "error"
+            );
+          } finally {
+            ctx.ui.setWorkingMessage();
+          }
+          return;
+        }
+        ctx.ui.notify(usage, "warning");
+        return;
+      } catch (e) {
+        ctx.ui.notify(`orchestrate pool: ${e instanceof Error ? e.message : String(e)}`, "error");
+        return;
+      }
+    }
     if (first === "skip" || first === "verify" || first === "reset" || first === "pause" || first === "halt" || first === "code") {
       if (!run) {
         ctx.ui.notify("orchestrate: no run active", "info");
@@ -5729,7 +6015,7 @@ ${SCHEMA_HINT}` : text);
     pi.sendUserMessage(await briefings.plan(run));
   };
   pi.registerCommand("orchestrate", {
-    description: `One session, three basalt lanes: ${THINK_LANE} plans, ${VERIFY_LANE} verifies, ${CODE_LANE} codes. /orchestrate [--rounds N] [--demo-redact] <goal> | status | overlay | runs | moe | desk | think [model] <prompt> | verifier [install] | skip [Tn] | verify | reset | lanes reset | pause [note] | code | halt | stop [--clear]`,
+    description: `One session, three basalt lanes: ${THINK_LANE} plans, ${VERIFY_LANE} verifies, ${CODE_LANE} codes. /orchestrate [--rounds N] [--demo-redact] <goal> | status | overlay | runs | moe | desk | pool [status|detach|attach|promote|roll] | think [model] <prompt> | verifier [install] | skip [Tn] | verify | reset | lanes reset | pause [note] | code | halt | stop [--clear]`,
     handler: orchestrateCommand
   });
   pi.registerCommand("plan", {

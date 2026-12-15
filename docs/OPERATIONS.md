@@ -34,7 +34,16 @@ switching engines.
 | `/orchestrate lanes reset` | Clear the process's flip ledger and resume the owed lane |
 | `/orchestrate halt` or `/orchestrate stop [--clear]` | End the run |
 | `/orchestrate handover` | Send the condensed run digest |
+| `/orchestrate pool status` | Show the per-GPU pool census |
+| `/orchestrate pool detach <gpu> [--sleep] [--force]` | Pull one GPU out of the serving pool |
+| `/orchestrate pool attach <gpu> [pack] [--stage]` | Return a GPU, optionally staging a pack |
+| `/orchestrate pool promote <gpu> [--no-roll]` | Activate a staged pack and roll the rest |
+| `/orchestrate pool roll <pack> [canary-gpu]` | Full rolling swap with automatic rollback |
 | `/lanes` | Show the router census and health |
+
+The `/orchestrate pool` subcommands speak Basalt's pool HTTP API directly
+(`src/pool.ts`) and do not require `fade-supervisor`; see [Dynamic GPU
+Pool](DYNAMIC_GPU_POOL.md).
 
 A router claim records its owner, repository, host, and age. An active claim
 prevents a second run from taking the same router. If ownership conflicts, inspect

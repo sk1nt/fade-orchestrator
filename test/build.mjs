@@ -45,6 +45,7 @@ export function buildTestBundle() {
     "src/panel.ts",
     "src/runs.ts",
     "src/router.ts",
+    "src/pool.ts",
     "src/lane-session.ts",
     "src/thinklane.ts",
     "src/supervisor.ts",
