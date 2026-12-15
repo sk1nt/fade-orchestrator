@@ -109,6 +109,20 @@ and the verification desk.
   the decode slots through the swap while the router dashboard shows live tok/s and
   `0` dropped tool calls.
 
+### Rolling GPU pool swap demo
+
+[![Zero-downtime rolling GPU pool swap demo](demo/out/rolling-swap-live-frame.png)](demo/out/rolling-swap-live.mp4)
+
+A synced side-by-side capture of `npm run demo:pool -- --live` and the basalt router
+dashboard across 8 concurrent decode + tool-call sessions on 2×RTX 5090 (canary GPU 1
+detach/stage/promote + rollback), completing 351 requests, 117/117 tool calls (`0`
+dropped), 0 errors, and 2155.5 peak tok/s.
+
+[Watch the full MP4 recording](demo/out/rolling-swap-live.mp4). Frames:
+[warmup](demo/out/rolling-swap-live-early.png),
+[live model switch](demo/out/rolling-swap-live-frame.png),
+[final summary](demo/out/rolling-swap-live-summary.png).
+
 ## Tests
 
 ```bash
