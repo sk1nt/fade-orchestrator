@@ -93,6 +93,7 @@ const stats = {
 	toolCallsAttempted: 0,
 	toolCallsOk: 0,
 	toolCallsDropped: 0,
+	http200: 0,
 	errors: 0,
 	totalTokens: 0,
 	peakTokS: 0,
@@ -101,7 +102,162 @@ const tokSamples = []; // { t: epoch ms, n: completion tokens } — the rolling 
 let shuttingDown = false;
 const shutdownCtl = new AbortController();
 let phase = "warmup";
+let finalOk = null;
+let swapOk = false;
 let lastPoolLines = "";
+
+// ── the bold live status HUD ────────────────────────────────────────────────────────────────────
+// A fixed boxed block pinned to the top of the screen in a TTY: state badge, per-GPU strip and
+// live load strip, with a rolling ring of the latest event lines below. Every printed line is
+// <= 108 visible chars (inner width 104 + 2 box cols). Piped runs print the same box once per
+// phase change with no cursor movement.
+const HUD_INNER = 104;
+const EVENT_ROWS = 22;
+const ESC = "\x1b";
+const BOLD = `${ESC}[1m`;
+const DIM = `${ESC}[2m`;
+const RESET = `${ESC}[0m`;
+const stripAnsi = (s) => s.replace(/\x1b\[[0-9;]*m/g, "");
+const visLen = (s) => stripAnsi(s).length;
+const padVis = (s, w) => s + " ".repeat(Math.max(0, w - visLen(s)));
+const clipVis = (s, w) => {
+	if (visLen(s) <= w) return s;
+	let out = "";
+	let vis = 0;
+	const re = /\x1b\[[0-9;]*m|[\s\S]/g;
+	let m;
+	while ((m = re.exec(s)) !== null) {
+		if (m[0].startsWith(ESC)) { out += m[0]; continue; }
+		if (vis >= w) break;
+		out += m[0];
+		vis++;
+	}
+	return out + RESET;
+};
+const invBadge = (fg, text) => `${ESC}[1;7;${fg}m${padVis(clipVis(` ${text} `, HUD_INNER), HUD_INNER)}${RESET}`;
+
+const eventRing = [];
+function pushEvent(line) {
+	eventRing.push(clipVis(line, 106));
+	while (eventRing.length > EVENT_ROWS) eventRing.shift();
+}
+
+let lastReplicas = [];
+let targetPack = null;
+let swapTarget = null;
+let canaryGpu = opts.canaryGpu ?? null;
+const isTTY = !!process.stdout.isTTY;
+const baseName = (p) => p.split(/[/\\]/).pop() || p;
+const packBase = () => (pack ? baseName(pack) : "—");
+
+function gpuStrip() {
+	if (!lastReplicas.length) return `${DIM}GPU: pool census pending${RESET}`;
+	return lastReplicas
+		.map((r) => {
+			let label, fg;
+			if (r.state === "active") { label = `ACTIVE g${r.generation}`; fg = 92; }
+			else if (r.state === "detached" || r.state === "draining") { label = r.state.toUpperCase(); fg = 93; }
+			else if (r.state === "staged") { label = "LOADING"; fg = 96; }
+			else if (r.state === "error") { label = "ERROR"; fg = 91; }
+			else { label = String(r.state ?? "?").toUpperCase(); fg = 37; }
+			return `${BOLD}${ESC}[${fg}mGPU ${r.gpu}: [${label}]${RESET}`;
+		})
+		.join(`${DIM} │ ${RESET}`);
+}
+
+function loadStrip() {
+	const rate = liveTokS();
+	stats.peakTokS = Math.max(stats.peakTokS, rate);
+	return `${BOLD}Sessions: ${stats.activeSessions}/${opts.concurrency}${RESET}` +
+		`${DIM} │ ${RESET}${BOLD}Live: ${rate.toFixed(0)} tok/s (peak ${stats.peakTokS.toFixed(0)})${RESET}` +
+		`${DIM} │ ${RESET}${BOLD}Tools: ${stats.toolCallsOk} ok / ${stats.toolCallsDropped} dropped${RESET}` +
+		`${DIM} │ ${RESET}${BOLD}HTTP 200: ${stats.http200} · Err: ${stats.errors}${RESET}`;
+}
+
+function hudBadge() {
+	switch (phase) {
+		case "detach":
+			return {
+				fg: 93,
+				text: `▲ GPU ${canaryGpu ?? "?"} REMOVED FROM POOL (DETACHED)`,
+				sub: `Remaining GPU serves all ${opts.concurrency} sessions · ${stats.toolCallsDropped} dropped`,
+			};
+		case "stage":
+			return {
+				fg: 96,
+				text: `⟳ LOADING NEW MODEL ON GPU ${canaryGpu ?? "?"} → ${targetPack ? baseName(targetPack) : packBase()}`,
+				sub: "Staging off-pool while active GPU keeps serving",
+			};
+		case "promote":
+			return {
+				fg: 95,
+				text: `⚡ MODEL SWITCHING LIVE → ${targetPack ? baseName(targetPack) : packBase()}`,
+				sub: `Traffic shifted to GPU ${canaryGpu ?? "?"} · rolling remaining GPUs`,
+			};
+		case "rollback":
+			return {
+				fg: 93,
+				text: `↺ ROLLING BACK → ${targetPack ? baseName(targetPack) : packBase()}`,
+				sub: "Restoring previous pack across pool",
+			};
+		case "complete": {
+			const ok = finalOk ?? (!!swap?.ok && (back ? back.ok !== false : true) && stats.errors === 0 && stats.toolCallsDropped === 0 && stats.toolCallsOk > 0);
+			return ok
+				? { fg: 92, text: "✓ ZERO-DOWNTIME · 0 DROPPED TOOL CALLS", sub: "" }
+				: { fg: 91, text: `✗ ROLL FAILED — ${stats.errors} ERR · ${stats.toolCallsDropped} DROPPED`, sub: "" };
+		}
+		case "inspect":
+			return { fg: 37, text: "◇ INSPECTING POOL", sub: "" };
+		default: {
+			const serving = lastReplicas[0]?.pack ? baseName(lastReplicas[0].pack) : packBase();
+			return {
+				fg: 92,
+				text: `● POOL ACTIVE — ALL GPUs SERVING ${serving} · gen ${lastReplicas[0]?.generation ?? 1}`,
+				sub: "",
+			};
+		}
+	}
+}
+
+function buildHud() {
+	const b = hudBadge();
+	return [
+		`┏${"━".repeat(HUD_INNER)}┓`,
+		`┃${invBadge(b.fg, b.text)}┃`,
+		`┃${padVis(b.sub ? ` ${DIM}${clipVis(b.sub, HUD_INNER - 1)}${RESET}` : "", HUD_INNER)}┃`,
+		`┃${padVis(clipVis(gpuStrip(), HUD_INNER), HUD_INNER)}┃`,
+		`┃${padVis(clipVis(loadStrip(), HUD_INNER), HUD_INNER)}┃`,
+		`┗${"━".repeat(HUD_INNER)}┛`,
+	];
+}
+
+function drawHud() {
+	if (!isTTY) return;
+	let row = 1;
+	for (const l of buildHud()) {
+		process.stdout.write(`${ESC}[${row};1H${ESC}[K${l}`);
+		row++;
+	}
+	for (const e of eventRing.slice(-EVENT_ROWS)) {
+		process.stdout.write(`${ESC}[${row};1H${ESC}[K${e}`);
+		row++;
+	}
+	process.stdout.write(`${ESC}[${row};1H${ESC}[J`);
+}
+
+function printHudBlock() {
+	for (const l of buildHud()) console.log(l);
+}
+
+function setPhase(p, detail) {
+	phase = p;
+	const m = /GPU (\d+)/.exec(detail ?? "");
+	if (m) canaryGpu = Number(m[1]);
+	if (p === "stage" || p === "promote") targetPack = swapTarget ?? pack;
+	pushEvent(detail ? `[swap] ${p}: ${detail}` : `[phase] ${p}`);
+	if (isTTY) drawHud();
+	else printHudBlock();
+}
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const rnd = (a, b) => a + Math.floor(Math.random() * (b - a + 1));
@@ -313,6 +469,7 @@ async function streamTurn(baseUrl, apiKey, body) {
 			await res.body?.cancel().catch(() => {});
 			return { ok: false, http: res.status };
 		}
+		stats.http200++;
 		const reader = res.body.getReader();
 		const dec = new TextDecoder();
 		let buf = "";
@@ -435,6 +592,7 @@ async function refreshPoolLines(baseUrl, apiKey) {
 		const snap = await getPool({ baseUrl, apiKey: apiKey ?? undefined, model: opts.model });
 		const entry = snap.pools[0];
 		if (!entry) return;
+		lastReplicas = entry.replicas;
 		lastPoolLines = entry.replicas
 			.map((r) => `GPU${r.gpu}:${r.state}:g${r.generation}`)
 			.join(" | ");
@@ -448,13 +606,17 @@ function startTicker(baseUrl, apiKey) {
 		await refreshPoolLines(baseUrl, apiKey);
 		const rate = liveTokS();
 		stats.peakTokS = Math.max(stats.peakTokS, rate);
+		if (isTTY) {
+			drawHud();
+			return;
+		}
 		console.log(
 			`${stamp()} phase=${phase} sessions ${stats.activeSessions}/${opts.concurrency} ` +
 			`tok ${rate.toFixed(0)}/s ok=${stats.requestsOk} ` +
 			`tool ${stats.toolCallsOk}/${stats.toolCallsDropped} err=${stats.errors}` +
 			(lastPoolLines ? ` | ${lastPoolLines}` : ""),
 		);
-	}, 1000);
+	}, isTTY ? 300 : 1000);
 	return () => clearInterval(timer);
 }
 
@@ -469,12 +631,20 @@ if (opts.mock) {
 	pack = MOCK_PACK_NEW;
 }
 
-console.log("rolling-swap demo — " + (opts.mock ? "mock mode (in-process Basalt stand-in)" : "live mode"));
-console.log(`open ${opts.router} in a browser window alongside this terminal to watch the`);
-console.log("live decode tok/s chart and MoE honeycomb during the swap.");
-console.log(`pool model=${opts.model} concurrency=${opts.concurrency} router=${baseUrl}`);
-console.log("");
+if (isTTY) {
+	process.stdout.write(`${ESC}[2J${ESC}[H${ESC}[?25l`);
+	pushEvent(`rolling-swap demo — ${opts.mock ? "mock mode (in-process Basalt stand-in)" : "live mode"}`);
+	pushEvent(`open ${opts.router} in a browser window to watch the live decode tok/s chart`);
+	pushEvent(`pool model=${opts.model} concurrency=${opts.concurrency} router=${baseUrl}`);
+} else {
+	console.log("rolling-swap demo — " + (opts.mock ? "mock mode (in-process Basalt stand-in)" : "live mode"));
+	console.log(`open ${opts.router} in a browser window alongside this terminal to watch the`);
+	console.log("live decode tok/s chart and MoE honeycomb during the swap.");
+	console.log(`pool model=${opts.model} concurrency=${opts.concurrency} router=${baseUrl}`);
+	console.log("");
+}
 
+setPhase("warmup");
 const stopTicker = startTicker(baseUrl, apiKey);
 const workers = Array.from({ length: opts.concurrency }, (_, i) => worker(i, baseUrl, apiKey));
 
@@ -484,48 +654,58 @@ const swapOpts = {
 	model: opts.model,
 	timeoutS: opts.timeoutS,
 	...(opts.canaryGpu !== undefined ? { canaryGpu: opts.canaryGpu } : {}),
-	onPhase: (p, detail) => { phase = p; console.log(`  [swap] ${p}: ${detail}`); },
+	onPhase: (p, detail) => setPhase(p, detail),
 };
-
-// warmup: pure traffic before the swap.
-await sleep(opts.warmupS * 1000);
 
 let swap = null;
 let swapError = null;
-try {
-	swap = await rollingSwap(pack, swapOpts);
-} catch (e) {
-	swapError = e instanceof Error ? e.message : String(e);
-	stats.errors++;
-}
-
-// hold: let the promoted pack serve, then settle.
-phase = "hold";
-await sleep(opts.holdS * 1000);
-phase = "settle";
-await sleep(opts.settleS * 1000);
-
 let back = null;
-if (opts.rollBack && swap?.ok) {
-	phase = "rollback";
+try {
+	// warmup: pure traffic before the swap.
+	await sleep(opts.warmupS * 1000);
+
+	swapTarget = pack;
 	try {
-		back = await rollingSwap(swap.previousPack, swapOpts);
+		swap = await rollingSwap(pack, swapOpts);
 	} catch (e) {
-		back = { ok: false, error: e instanceof Error ? e.message : String(e) };
+		swapError = e instanceof Error ? e.message : String(e);
 		stats.errors++;
+		pushEvent(`[swap] failed: ${swapError}`);
 	}
-	phase = "settle";
+
+	// hold: let the promoted pack serve, then settle.
+	setPhase("hold");
+	await sleep(opts.holdS * 1000);
+	setPhase("settle");
 	await sleep(opts.settleS * 1000);
+
+	if (opts.rollBack && swap?.ok) {
+		targetPack = swap.previousPack;
+		swapTarget = swap.previousPack;
+		setPhase("rollback");
+		try {
+			back = await rollingSwap(swap.previousPack, swapOpts);
+		} catch (e) {
+			back = { ok: false, error: e instanceof Error ? e.message : String(e) };
+			stats.errors++;
+			pushEvent(`[rollback] failed: ${back.error}`);
+		}
+		setPhase("settle");
+		await sleep(opts.settleS * 1000);
+	}
+} finally {
+	// Shutdown: abort in-flight streams; the workers see shuttingDown and do not count the aborts.
+	shuttingDown = true;
+	shutdownCtl.abort();
+	await Promise.allSettled(workers);
+	stopTicker();
+	swapOk = !!swap?.ok && (back ? back.ok !== false : true);
+	finalOk = swapOk && stats.errors === 0 && stats.toolCallsDropped === 0 && stats.toolCallsOk > 0;
+	setPhase("complete");
+	if (isTTY) process.stdout.write(`${ESC}[?25h`);
 }
 
-// Shutdown: abort in-flight streams; the workers see shuttingDown and do not count the aborts.
-shuttingDown = true;
-shutdownCtl.abort();
-await Promise.allSettled(workers);
-stopTicker();
-
-const swapOk = !!swap?.ok && (back ? back.ok !== false : true);
-console.log("");
+if (isTTY) console.log("");
 console.log("── summary ──");
 console.log(`mode            ${opts.mock ? "mock" : "live"}`);
 console.log(`swap            ${swapOk ? "ok" : "FAILED"}${swap ? ` (canary GPU${swap.canaryGpu}, gen ${swap.fromGeneration}->${swap.toGeneration}, rolled [${swap.rolled.join(",")}], ${swap.elapsedS}s)` : ""}${swapError ? ` (${swapError})` : ""}`);
@@ -538,6 +718,5 @@ const peakRate = liveTokS();
 stats.peakTokS = Math.max(stats.peakTokS, peakRate);
 console.log(`peak tok/s      ${stats.peakTokS.toFixed(1)}`);
 
-const pass = swapOk && stats.errors === 0 && stats.toolCallsDropped === 0 && stats.toolCallsOk > 0;
 mock?.server.close();
-process.exit(pass ? 0 : 1);
+process.exit(finalOk ? 0 : 1);
