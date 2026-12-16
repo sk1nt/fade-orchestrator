@@ -1,0 +1,3 @@
+# opt-results: one P row per pass (before/after ns/op medians, delta pct, tests, tsc); STOP ends the run.
+P1 2026-12-16T11:07:32.328Z before=sv:52.3,sh:29.6,sw:4.6,vf:11.2,vt:185.4,vo:97.1,pb:1050.5,rs:1153.9,se:203.9,ss:11.5,fs:54.0,pc:19.4,pn:49.7,fp:169.9,ep:653790.2,pe:6411.7 after=sv:19.8,sh:14.9,sw:4.6,vf:11.1,vt:175.8,vo:93.0,pb:1036.4,rs:48.0,se:200.2,ss:11.5,fs:35.7,pc:19.5,pn:49.3,fp:169.5,ep:658321.2,pe:6453.5 delta=sv=-62.1 sh=-49.6 sw=0.1 vf=-1.0 vt=-5.2 vo=-4.3 pb=-1.3 rs=-95.8 se=-1.8 ss=-0.2 fs=-33.9 pc=0.9 pn=-0.8 fp=-0.2 ep=0.7 pe=0.7 tests=fail0 tsc=ok
+STOP pass=1 median improvement 1.3% < 2%

@@ -166,11 +166,17 @@ export interface ServeVerdict {
 }
 
 /** Every state the health line reports (`status` and `state` can both ride): a hostile one is a
- *  hostile line, so a healthy `status` never masks a `state` of `cuda_fatal`. */
-const healthStates = (h: RouterHealth): string[] =>
-	(["status", "state"] as const)
-		.map((k) => (typeof h[k] === "string" && h[k]!.length > 0 ? h[k]!.toLowerCase() : undefined))
-		.filter((v): v is string => v !== undefined);
+ *  hostile line, so a healthy `status` never masks a `state` of `cuda_fatal`. Single pass, no
+ *  intermediate arrays: the gate reads this per health line, and the old map/filter chain
+ *  allocated a closure and two arrays per call for at most two strings. */
+const healthStates = (h: RouterHealth): string[] => {
+	const out: string[] = [];
+	const status = h.status;
+	const state = h.state;
+	if (typeof status === "string" && status.length > 0) out.push(status.toLowerCase());
+	if (typeof state === "string" && state.length > 0) out.push(state.toLowerCase());
+	return out;
+};
 
 /** Free VRAM, from whichever spelling the router's build uses; an absent reading stays absent. */
 const vramFreeMib = (h: RouterHealth): number | undefined => {
@@ -1072,19 +1078,32 @@ export async function observeSwaps(windowMs = FLIP_WINDOW_MS): Promise<FlipState
 	return flipState(await residentLane(), windowMs);
 }
 
-/** The guard's answer for `resident` over `windowMs`, from the swaps already observed. */
+/** The guard's answer for `resident` over `windowMs`, from the swaps already observed. One pass
+ *  over the log: rows, the away count and the competing set are collected together instead of
+ *  three chained array passes, and the prune keeps the log bounded exactly as before. */
 export function flipState(resident: string | undefined, windowMs = FLIP_WINDOW_MS): FlipState {
 	const horizon = Date.now() - windowMs;
-	const rows = swapLog.filter((r) => r.at >= horizon);
+	const rows: RouterSwapRow[] = [];
+	const competing: string[] = [];
+	const seen = new Set<string>();
+	let flips = 0;
+	for (let i = 0; i < swapLog.length; i++) {
+		const r = swapLog[i]!;
+		// Preserve the original filter test exactly: a nonnumeric window makes `r.at >= horizon`
+		// false for every row (empty result), while `<` would be false too and count them all.
+		if (!(r.at >= horizon)) continue;
+		rows.push(r);
+		if (resident === undefined || r.to !== resident) {
+			flips += 1;
+			if (!seen.has(r.to)) {
+				seen.add(r.to);
+				competing.push(r.to);
+			}
+		}
+	}
 	while (swapLog.length > 0 && swapLog[0]!.at < horizon) swapLog.shift();
 	while (swapLog.length > 50) swapLog.shift();
-	const away = rows.filter((r) => resident === undefined || r.to !== resident);
-	return {
-		flips: away.length,
-		window_s: Math.round(windowMs / 1000),
-		competing: [...new Set(away.map((r) => r.to))],
-		rows,
-	};
+	return { flips, window_s: Math.round(windowMs / 1000), competing, rows };
 }
 
 /** True once the window holds enough churn to call it a flip. */
@@ -1127,6 +1146,12 @@ export function verifyTrigger(toolName: string | undefined, input: Record<string
 	}
 	if (name === "task") {
 		const kinds = new Set<string>();
+		const addKind = (row: Record<string, unknown>): void => {
+			for (const k of ["agent", "kind", "role"]) {
+				const v = row[k];
+				if (typeof v === "string") kinds.add(v.split(":")[0]);
+			}
+		};
 		const direct = typeof input?.agent === "string" ? input.agent.split(":")[0] : "";
 		if (direct) kinds.add(direct);
 		for (const key of ["items", "list"]) {
@@ -1135,22 +1160,19 @@ export function verifyTrigger(toolName: string | undefined, input: Record<string
 			for (const r of rows) {
 				if (!r || typeof r !== "object") continue;
 				const rec = r as Record<string, unknown>;
-				const scan: Array<Record<string, unknown>> = [rec];
+				addKind(rec);
 				if (Array.isArray(rec.items)) {
 					for (const it of rec.items as unknown[]) {
-						if (it && typeof it === "object") scan.push(it as Record<string, unknown>);
-					}
-				}
-				for (const row of scan) {
-					for (const k of ["agent", "kind", "role"]) {
-						const v = row[k];
-						if (typeof v === "string") kinds.add(v.split(":")[0]);
+						if (it && typeof it === "object") addKind(it as Record<string, unknown>);
 					}
 				}
 			}
 		}
-		const hit = [...kinds].filter((k) => VERIFY_AGENTS.includes(k));
-		if (hit.length) return { lane: verify, reason: `task carries ${hit.join(", ")} — verification runs on the advisor lane` };
+		let hit: string[] | undefined;
+		for (const k of kinds) {
+			if (VERIFY_AGENTS.includes(k)) (hit ??= []).push(k);
+		}
+		if (hit !== undefined) return { lane: verify, reason: `task carries ${hit.join(", ")} — verification runs on the advisor lane` };
 		return { none: `task names ${[...kinds].join(", ") || "no agent kind"}: not a verification agent` };
 	}
 	return { none: `${name || "tool"} is not a verdict surface` };

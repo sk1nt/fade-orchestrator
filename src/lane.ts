@@ -192,6 +192,20 @@ export function splitSpec(spec: string): { provider: string; model: string } {
 	return i < 0 ? { provider: "", model: spec } : { provider: spec.slice(0, i), model: spec.slice(i + 1) };
 }
 
+/** The models.yml scan memo: `resolveLaneSpec` re-scans the whole file on every call, and the
+ *  file is stable within a probe window. Bounded at four entries — the file plus the rigs'
+ *  stubs — so a long session cannot grow the cache with dead yml strings. */
+const parseCache = new Map<string, ProviderBlock[]>();
+const parseProvidersCached = (yml: string): ProviderBlock[] => {
+	let blocks = parseCache.get(yml);
+	if (blocks === undefined) {
+		blocks = parseProviderBlocks(yml);
+		if (parseCache.size >= 4) parseCache.delete(parseCache.keys().next().value as string);
+		parseCache.set(yml, blocks);
+	}
+	return blocks;
+};
+
 /**
  * Resolve one model spec to a probeable endpoint. The env override wins, so a rig — or a host with
  * no `~/.omp/agent/models.yml` — can point the probe at a stub. An unresolvable spec is an ERROR,
@@ -212,7 +226,7 @@ export function resolveLaneSpec(spec: string, yml: string | null, env: NodeJS.Pr
 	}
 	if (!yml) return { error: `${spec}: no baseUrl and no ~/.omp/agent/models.yml, so the verifier lane cannot be resolved, let alone proved live (set FADE_ORCHESTRATE_VERIFIER_BASE_URL to a real server)` };
 	const want = provider || undefined;
-	const blocks = parseProviderBlocks(yml);
+	const blocks = parseProvidersCached(yml);
 	const block = blocks.find((b) => (want ? b.id === want : b.models.includes(model)));
 	if (!block) return { error: `${spec}: provider ${want ?? "(any)"} is not in models.yml` };
 	if (!block.baseUrl) return { error: `${spec}: provider ${block.id} declares no baseUrl` };
@@ -225,7 +239,7 @@ export function resolveLaneSpec(spec: string, yml: string | null, env: NodeJS.Pr
 		spec: {
 			spec, provider: block.id, model, baseUrl: block.baseUrl.replace(/\/$/, ""), api: block.api ?? "openai-completions",
 			apiKey: isCmd ? undefined : key || undefined, apiKeyCommand: isCmd ? key.slice(1).trim() : undefined,
-			authHeader: block.authHeader === true, headers: block.headers, source: "models.yml",
+			authHeader: block.authHeader === true, headers: { ...block.headers }, source: "models.yml",
 		},
 	};
 }
