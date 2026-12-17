@@ -334,7 +334,14 @@ async function laneHealth() {
     return void 0;
   }
 }
-var healthStates = (h) => ["status", "state"].map((k) => typeof h[k] === "string" && h[k].length > 0 ? h[k].toLowerCase() : void 0).filter((v) => v !== void 0);
+var healthStates = (h) => {
+  const out = [];
+  const status = h.status;
+  const state = h.state;
+  if (typeof status === "string" && status.length > 0) out.push(status.toLowerCase());
+  if (typeof state === "string" && state.length > 0) out.push(state.toLowerCase());
+  return out;
+};
 var vramFreeMib = (h) => {
   const direct = finite(h.vram_free_mib) ?? finite(h.free_vram_mib);
   const nested = finite(h.vram?.free_mib);
@@ -775,16 +782,25 @@ async function observeSwaps(windowMs = FLIP_WINDOW_MS) {
 }
 function flipState(resident, windowMs = FLIP_WINDOW_MS) {
   const horizon = Date.now() - windowMs;
-  const rows = swapLog.filter((r) => r.at >= horizon);
+  const rows = [];
+  const competing = [];
+  const seen = /* @__PURE__ */ new Set();
+  let flips = 0;
+  for (let i = 0; i < swapLog.length; i++) {
+    const r = swapLog[i];
+    if (!(r.at >= horizon)) continue;
+    rows.push(r);
+    if (resident === void 0 || r.to !== resident) {
+      flips += 1;
+      if (!seen.has(r.to)) {
+        seen.add(r.to);
+        competing.push(r.to);
+      }
+    }
+  }
   while (swapLog.length > 0 && swapLog[0].at < horizon) swapLog.shift();
   while (swapLog.length > 50) swapLog.shift();
-  const away = rows.filter((r) => resident === void 0 || r.to !== resident);
-  return {
-    flips: away.length,
-    window_s: Math.round(windowMs / 1e3),
-    competing: [...new Set(away.map((r) => r.to))],
-    rows
-  };
+  return { flips, window_s: Math.round(windowMs / 1e3), competing, rows };
 }
 var flipGuarded = (f) => f.flips >= FLIP_MIN_SWAPS;
 var flipBreaker = (f) => f.flips >= FLIP_BREAKER_AT;
@@ -804,6 +820,12 @@ function verifyTrigger(toolName, input, verify = VERIFY_LANE, code = CODE_LANE) 
   }
   if (name === "task") {
     const kinds = /* @__PURE__ */ new Set();
+    const addKind = (row) => {
+      for (const k of ["agent", "kind", "role"]) {
+        const v = row[k];
+        if (typeof v === "string") kinds.add(v.split(":")[0]);
+      }
+    };
     const direct = typeof input?.agent === "string" ? input.agent.split(":")[0] : "";
     if (direct) kinds.add(direct);
     for (const key2 of ["items", "list"]) {
@@ -812,22 +834,19 @@ function verifyTrigger(toolName, input, verify = VERIFY_LANE, code = CODE_LANE) 
       for (const r of rows) {
         if (!r || typeof r !== "object") continue;
         const rec = r;
-        const scan = [rec];
+        addKind(rec);
         if (Array.isArray(rec.items)) {
           for (const it of rec.items) {
-            if (it && typeof it === "object") scan.push(it);
-          }
-        }
-        for (const row of scan) {
-          for (const k of ["agent", "kind", "role"]) {
-            const v = row[k];
-            if (typeof v === "string") kinds.add(v.split(":")[0]);
+            if (it && typeof it === "object") addKind(it);
           }
         }
       }
     }
-    const hit = [...kinds].filter((k) => VERIFY_AGENTS.includes(k));
-    if (hit.length) return { lane: verify, reason: `task carries ${hit.join(", ")} \u2014 verification runs on the advisor lane` };
+    let hit;
+    for (const k of kinds) {
+      if (VERIFY_AGENTS.includes(k)) (hit ??= []).push(k);
+    }
+    if (hit !== void 0) return { lane: verify, reason: `task carries ${hit.join(", ")} \u2014 verification runs on the advisor lane` };
     return { none: `task names ${[...kinds].join(", ") || "no agent kind"}: not a verification agent` };
   }
   return { none: `${name || "tool"} is not a verdict surface` };
@@ -1404,6 +1423,16 @@ function splitSpec(spec) {
   const i = spec.indexOf("/");
   return i < 0 ? { provider: "", model: spec } : { provider: spec.slice(0, i), model: spec.slice(i + 1) };
 }
+var parseCache = /* @__PURE__ */ new Map();
+var parseProvidersCached = (yml) => {
+  let blocks = parseCache.get(yml);
+  if (blocks === void 0) {
+    blocks = parseProviderBlocks(yml);
+    if (parseCache.size >= 4) parseCache.delete(parseCache.keys().next().value);
+    parseCache.set(yml, blocks);
+  }
+  return blocks;
+};
 function resolveLaneSpec(spec, yml, env) {
   const { provider, model } = splitSpec(spec);
   const fromEnv = env.FADE_ORCHESTRATE_VERIFIER_BASE_URL?.trim();
@@ -1424,7 +1453,7 @@ function resolveLaneSpec(spec, yml, env) {
   }
   if (!yml) return { error: `${spec}: no baseUrl and no ~/.omp/agent/models.yml, so the verifier lane cannot be resolved, let alone proved live (set FADE_ORCHESTRATE_VERIFIER_BASE_URL to a real server)` };
   const want = provider || void 0;
-  const blocks = parseProviderBlocks(yml);
+  const blocks = parseProvidersCached(yml);
   const block = blocks.find((b) => want ? b.id === want : b.models.includes(model));
   if (!block) return { error: `${spec}: provider ${want ?? "(any)"} is not in models.yml` };
   if (!block.baseUrl) return { error: `${spec}: provider ${block.id} declares no baseUrl` };
@@ -1443,7 +1472,7 @@ function resolveLaneSpec(spec, yml, env) {
       apiKey: isCmd ? void 0 : key2 || void 0,
       apiKeyCommand: isCmd ? key2.slice(1).trim() : void 0,
       authHeader: block.authHeader === true,
-      headers: block.headers,
+      headers: { ...block.headers },
       source: "models.yml"
     }
   };
