@@ -27,6 +27,7 @@
 - Check GPU/pool occupancy before heavy jobs.
 - Three-strikes stop rule — stop and report verbatim errors on 3rd identical failure.
 - Non-redundant AGENTS.md pointing to `/home/rwest/projects/AGENTS.md`.
+- **No black boxes — mandatory streaming traces:** Never run long-running or child processes without live frontend logging or streaming traces (stdout/stderr line streaming, SSE/UI trace panes, or live event files); waiting blindly for silent/broken code to time out is 100% not permitted (canonical rule: /home/rwest/projects/AGENTS.md #21).
 
 ## Empirical Layout & Verification Commands
 
